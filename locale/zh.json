@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "精简上下文",
+    "description": "用被折叠消息的确定性抽取式摘要替代 DSH 压缩时的辅助模型调用，压缩因此不增加模型调用、token 消耗或思考量。原始记录保留在会话日志中，用 `/lean-context status`、`/lean-context search <关键词>`、`/lean-context expand [n|all|#seq]` 查看、搜索或还原；命令输出只面向人，不进入模型上下文。需要 DSH 原生压缩处于启用状态，关闭本插件即恢复原生模型摘要。不注册工具、不添加系统提示，也不会降低你设置的思考强度。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

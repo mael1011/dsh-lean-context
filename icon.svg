@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="lean-context-funnel" x1="18" y1="6" x2="18" y2="21.5" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#69B9FF"/>
+      <stop offset="1" stop-color="#324DE2"/>
+    </linearGradient>
+    <linearGradient id="lean-context-digest" x1="18" y1="23" x2="18" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6AECB6"/>
+      <stop offset="1" stop-color="#37A6B1"/>
+    </linearGradient>
+  </defs>
+  <path d="M7.5 7H28.5L21 18V21.5H15V18L7.5 7Z" fill="url(#lean-context-funnel)"/>
+  <path d="M12 11H24M13.5 14H22.5" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round"/>
+  <rect x="13" y="23" width="10" height="7" rx="2.2" fill="url(#lean-context-digest)"/>
+  <path d="M16.2 26.5H19.8" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round"/>
+</svg>

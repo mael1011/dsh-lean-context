@@ -1,0 +1,54 @@
+{
+  "name": "dsh-lean-context",
+  "version": "0.1.0",
+  "description": "Deterministic, zero-extra-thinking context compaction for DeepSeek Harness, with session-log search and recall.",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "src/*.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "docs",
+    "README.md",
+    "README.zh.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check": "node scripts/check-package.mjs"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "dsh-bundle",
+    "compaction",
+    "context-compression"
+  ],
+  "author": "mael1011",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mael1011/dsh-lean-context.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mael1011/dsh-lean-context/issues"
+  },
+  "homepage": "https://github.com/mael1011/dsh-lean-context#readme",
+  "engines": {
+    "node": ">=22"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

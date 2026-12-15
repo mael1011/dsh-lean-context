@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Lean context",
+    "description": "Replaces DSH's auxiliary compaction model call with a deterministic extractive digest of the messages being folded, so compaction adds no model call, token cost or extra thinking. Originals stay in the session log: `/lean-context status`, `/lean-context search <text>` and `/lean-context expand [n|all|#seq]` inspect, search or recover them; command output is human-facing and never enters model context. Requires DSH native compaction; turn the plugin off to restore native model-written summaries. It adds no tools or system prompt and does not lower your configured reasoning effort.",
+    "detail": "docs/DETAIL.md"
+  }
+}

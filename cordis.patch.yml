@@ -1,0 +1,4 @@
+- insert:
+    - id: lean-context
+      name: dsh-lean-context
+      config: {}
