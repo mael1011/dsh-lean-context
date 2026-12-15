@@ -57,22 +57,38 @@ preamble), surface replacement (`surfaceOp: replace`), locking, retries, persist
 
 ## Deterministic digest
 
-The digest is extractive and bounded:
+The digest is extractive and bounded, in this section order:
 
-- **Intent**: the first user request and up to `recentUserMessages` recent user/context entries.
-- **Files**: paths extracted from text and tool arguments, capped by `maxPaths`.
+- **Header**: task date, folded-message count and source count. A note records how many platform
+  context messages were omitted because DSH re-injects them (`runtime-context`, `skill-catalog`).
+- **User intent**: real user messages, weighted toward the first request (the first request gets
+  50% of a 40%-of-target budget), so output formats and constraints in the task prompt survive.
+  Other user/context entries are clipped in a separate 10% section (latest two).
+- **Key facts**: non-reasoning `Key: value` lines found in tool results (optional line numbering
+  and bullet prefixes allowed). Fields are grouped in first-seen order and capped at
+  `maxFactKeys`. If every source shares one identical source order (the common "one file per
+  source, same fields" shape), values are joined into shared lists and a `Sources:` legend is
+  printed once; verbose fields whose values do not share one order keep a `[source]` tag per
+  value. A field that repeats within a single result (for example per-shift `Date:` lines) is
+  dropped as noisy. Code-like values are excluded. Facts get 68% of the target (34% when an
+  earlier checkpoint must also fit), split with proportional per-line budgets so no field is
+  starved and the last field is not clipped away.
+- **Read files**: basenames from `<path>` tags in tool results (`N` total, then a list capped by
+  `maxPaths`), so a resumed model knows which files it already inspected. The generic **Files**
+  section is skipped while this progress list exists; otherwise paths from text and tool
+  arguments are listed, capped by `maxPaths`.
 - **Errors**: lines matching common failure words, capped by `maxErrors`.
 - **Earlier checkpoints**: content of prior `compact-checkpoint` user messages, so earlier
-  digests survive repeated compaction.
+  digests survive repeated compaction (latest two, clipped).
 - **Recent activity**: recent assistant/tool entries (tool calls with clipped arguments and
   results), capped by `recentItems` and `itemChars`.
-- **First/latest request**: the earliest and latest user requests.
 
 Assistant reasoning blocks are never included. Every entry is clipped and the total text is
-clipped to `summaryRatio × folded tokens`, then hard-capped at `maxSummaryTokens`. Token counts
-use the local conservative estimate in `src/estimate.js` (ASCII ≈ 1 token per 3.2 characters,
-non-ASCII ≈ 1 token per code point). DSH's real token meter remains authoritative for pressure
-and billing; the estimate only makes the digest comfortably smaller than what it replaces.
+clipped to `summaryRatio × folded tokens`, then hard-capped at `maxSummaryTokens` (default 2000).
+Token counts use the local conservative estimate in `src/estimate.js` (ASCII ≈ 1 token per 3.2
+characters, non-ASCII ≈ 1 token per code point). DSH's real token meter remains authoritative for
+pressure and billing; the estimate only makes the digest comfortably smaller than what it
+replaces.
 
 ## Commands and privacy
 

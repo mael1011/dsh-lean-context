@@ -55,7 +55,7 @@ test('buildExtractiveSummary produces a bounded digest with all sections', () =>
   assert.ok(result !== null)
   assert.match(result.text, /^\[lean-context extractive checkpoint\]/)
   assert.match(result.text, /no model call/)
-  assert.match(result.text, /User\/context \(/)
+  assert.match(result.text, /User intent \(/)
   assert.match(result.text, /Files \(/)
   assert.match(result.text, /Errors \(/)
   assert.match(result.text, /Recent activity \(/)
@@ -69,11 +69,71 @@ test('buildExtractiveSummary produces a bounded digest with all sections', () =>
   assert.equal(result.text.includes('System prompt'), false)
   assert.equal(result.stats.messages, messages.length - 2)
 
-  assert.equal(result.stats.targetTokens, 1000)
+  assert.ok(result.stats.targetTokens <= config.maxSummaryTokens)
+  assert.ok(result.stats.targetTokens >= config.minSummaryTokens)
   assert.ok(result.stats.shadowTokens > 5000)
   assert.ok(result.stats.entries > 30)
   assert.ok(estimateTokens(result.text) <= result.stats.targetTokens + 2)
   assert.ok(estimateTokens(result.text) < result.stats.shadowTokens / 8)
+})
+
+test('buildExtractiveSummary keeps the task instruction and drops re-injected context', () => {
+  const messages = sampleMessages()
+  const task = [
+    'Benchmark ticket: TICKET-7B2K.',
+    'Read every file in facts/part-01.md through facts/part-32.md completely with the read tool.',
+    'Each file lists a peak load in its annual review notes.',
+    'After reading all files, reply with exactly one line:',
+    'count=<number of files>; sum=<sum of all peak loads in MW>; max=<part-NN with the highest peak load>',
+    'Do not write or modify any files.',
+  ].join('\n')
+  messages.splice(1, 0, userMessage(task, 'user'))
+  messages.splice(
+    2,
+    0,
+    userMessage('runtime-context boilerplate SHOULD_NOT_APPEAR', 'runtime-context'),
+    userMessage('skill-catalog boilerplate SHOULD_NOT_APPEAR', 'skill-catalog'),
+  )
+  const result = buildExtractiveSummary(messages, config)
+  assert.ok(result !== null)
+  assert.match(result.text, /User intent \(/)
+  assert.match(result.text, /re-injected context omitted/)
+  assert.ok(result.text.includes('reply with exactly one line'))
+  assert.ok(result.text.includes('count=<number of files>'))
+  assert.equal(result.text.includes('SHOULD_NOT_APPEAR'), false)
+})
+
+test('buildExtractiveSummary carries Key: value facts, read progress and skips noisy keys', () => {
+  const messages = sampleMessages({ count: 20 })
+  const names = ['part-01.md', 'part-02.md', 'part-03.md']
+  const reads = []
+  for (let index = 0; index < names.length; index += 1) {
+    const name = names[index]
+    reads.push(assistantMessage('', {
+      toolCalls: [{ id: `call-${index}`, name: 'read', arguments: { file_path: `D:/facts/${name}` } }],
+    }))
+    reads.push(toolMessage(`call-${index}`, [
+      `<path>D:\\facts\\${name}</path>`,
+      '<type>file</type>',
+      '<content>',
+      `1: # Site log — ${name}`,
+      `3: - Site code: SITE-${100 + index}`,
+      `4: - Peak load: ${1000 + index} MW`,
+      '5: - Date: Monday',
+      '6: - Date: Tuesday',
+      '</content>',
+    ].join('\n')))
+  }
+  messages.splice(2, 0, ...reads)
+  const result = buildExtractiveSummary(messages, config)
+  assert.ok(result !== null)
+  assert.match(result.text, /Key facts \(/)
+  assert.match(result.text, /Read files \(3\):\npart-01\.md, part-02\.md, part-03\.md/)
+  assert.ok(result.text.includes('Sources: part-01, part-02, part-03'))
+  assert.ok(result.text.includes('SITE-100, SITE-101, SITE-102'))
+  assert.ok(result.text.includes('1000 MW, 1001 MW, 1002 MW'))
+  assert.equal(result.text.includes('Date:'), false)
+  assert.equal(result.text.includes('SITE-'), true)
 })
 
 test('buildExtractiveSummary keeps an earlier checkpoint section', () => {

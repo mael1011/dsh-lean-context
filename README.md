@@ -20,8 +20,10 @@ sections or reminder tags.
 ## What it does
 
 - **Replaces only the compaction summarization call** (`purpose === 'compaction'`). The digest is
-  built from the messages being folded: user/context intent, file paths, errors, recent
-  activity, earlier checkpoints, and the first/latest requests.
+  built from the messages being folded: the complete task intent, `Key: value` facts (grouped in
+  compact source order for cross-file memory), read-file progress, file paths, errors, recent
+  activity, earlier checkpoints, and the first/latest requests. Platform context that DSH
+  re-injects on its own (`runtime-context`, `skill-catalog`) is not duplicated into the digest.
 - **No model call, no reasoning, no tokens** for the summary itself. Digest size is bounded by
   `summaryRatio` and `maxSummaryTokens` and is smaller than the folded history.
 - **Original records stay in the session log.** Three human-facing commands inspect, search and
@@ -86,19 +88,20 @@ Defaults live in `src/config.js`. Advanced users can override them under the bun
       name: dsh-lean-context
       config:
         summaryRatio: 0.12
-        maxSummaryTokens: 1000
+        maxSummaryTokens: 2000
 ```
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
 | `summaryRatio` | `0.12` | 0.03–0.4 | Share of folded-history tokens the digest may use |
-| `maxSummaryTokens` | `1000` | 120–8000 | Hard cap for one digest (estimated tokens) |
+| `maxSummaryTokens` | `2000` | 120–8000 | Hard cap for one digest (estimated tokens) |
 | `minSummaryTokens` | `80` | 40–2000 | Below this a digest falls back to native summarization |
 | `minShadowTokens` | `600` | 200–100000 | Below this folded history, leave compaction to the model |
 | `itemChars` | `500` | 80–4000 | Per-entry character cap |
 | `recentItems` | `10` | 1–40 | Recent assistant/tool entries in the digest |
 | `recentUserMessages` | `3` | 1–10 | User/context entries in the intent section |
-| `maxPaths` | `10` | 0–50 | File paths listed |
+| `maxPaths` | `40` | 0–100 | File paths listed (including the read-file progress list) |
+| `maxFactKeys` | `24` | 0–64 | Maximum `Key: value` fact fields retained |
 | `maxErrors` | `3` | 0–10 | Error lines listed |
 | `expandMaxChars` | `60000` | 1000–500000 | Output budget for `/lean-context expand` |
 | `searchMaxHits` | `8` | 1–50 | Maximum search hits |
@@ -112,8 +115,8 @@ Invalid values fail plugin activation with a descriptive error. Unknown keys are
 
 `index.js` registers one `llm/stream` listener and one command. The listener only acts when the
 request purpose is `compaction` and the final message matches DSH's built-in compaction
-instruction. It renders the folded messages as a deterministic Markdown digest (files, errors,
-recent activity, earlier checkpoints, first/latest requests) and streams it back using DSH's
+instruction. It renders the folded messages as a deterministic Markdown digest (task intent, key
+facts, read-file progress, errors, recent activity, earlier checkpoints, file paths) and streams it back using DSH's
 normal `StreamChunk` protocol. Native compaction still owns the checkpoint framing, surface
 replacement, locking, retries and persistence. The original events are never deleted from the
 session log, which is what `expand` and `search` read.
@@ -123,8 +126,11 @@ Design details and invariants are documented in `docs/DESIGN.md`.
 ## Limitations
 
 - Extractive digests are less semantic than a model-written summary. Important decisions are
-  preserved through explicit requests, paths, errors, checkpoints and recent entries, but
-  implications and nuance may be omitted. Originals remain searchable and expandable.
+  preserved through explicit requests, `Key: value` facts, read progress, paths, errors,
+  checkpoints and recent entries, but implications and free-form nuance may be omitted.
+  Originals remain searchable and expandable.
+- Key facts are stored as one value list per field in source order (listed on the `Sources:` line);
+  very wide fields or long values may still be clipped by the digest budget.
 - It does not change when compaction triggers, how tool results are pruned, or the compaction
   model/threshold. It only replaces the summarization call.
 - It does not intercept other auxiliary calls (for example session-title generation).

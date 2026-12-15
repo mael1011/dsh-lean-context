@@ -19,6 +19,9 @@ const INSTRUCTION_MARKER = 'You are now acting as a compaction engine for this A
 const INSTRUCTION_STRUCTURE = 'Output EXACTLY the Markdown structure below'
 const CHECKPOINT_PREAMBLE = 'This is an automatically generated checkpoint condensing'
 
+/** Context DSH re-injects on its own after compaction, so the digest omits it. */
+const REINJECTED_CONTEXT = new Set(['runtime-context', 'skill-catalog'])
+
 /** Common source extensions, used to keep file-path extraction from matching prose. */
 const EXTENSIONS = new Set(
   (
@@ -252,15 +255,16 @@ function selectUserItems(userItems, maxRecent) {
   return [userItems[0], ...userItems.slice(-maxRecent)]
 }
 
-function weightsFor(count) {
+/**
+ * Weight real user messages so the task instruction is never starved by
+ * platform-injected context. The first (task) message gets half the budget.
+ */
+function userWeightsFor(count) {
   if (count <= 0) return []
   if (count === 1) return [1]
-  if (count === 2) return [0.4, 0.6]
-  const weights = new Array(count).fill(0.38 / (count - 2))
-  weights[0] = 0.22
-  weights[count - 1] = 0.4
-  const sum = weights.reduce((total, weight) => total + weight, 0)
-  return weights.map((weight) => weight / sum)
+  const weights = new Array(count).fill(0.5 / (count - 1))
+  weights[0] = 0.5
+  return weights
 }
 
 function extractPaths(items, limit) {
@@ -284,6 +288,118 @@ function extractPaths(items, limit) {
     }
   }
   return found
+}
+
+const FACT_LINE_RE = /^[ \t]{0,2}(?:\d+:[ \t]+)?(?:[-*•][ \t]+)?([A-Za-z][A-Za-z0-9 _./()#-]{1,48}):[ \t]+(.+?)\s*$/
+const FACT_NOISE_RE = /[{};]|=>|\b(?:function|const|let|var|return|import|export|class|interface)\b/
+
+function displayName(path) {
+  const base = path.split(/[\\/]/).pop() ?? path
+  return base || path
+}
+
+function extractReadFiles(items, limit) {
+  const found = []
+  const seen = new Set()
+  if (limit <= 0) return { total: 0, files: [] }
+  for (const item of items) {
+    if (item.role !== 'tool') continue
+    const re = /<path>([^<]+)<\/path>/g
+    let match
+    while ((match = re.exec(item.text)) !== null) {
+      const path = match[1].trim()
+      if (path.length === 0) continue
+      const key = path.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      found.push(displayName(path))
+    }
+  }
+  return { total: found.length, files: found.slice(0, limit) }
+}
+
+function factSource(item) {
+  const match = /<path>([^<]+)<\/path>/.exec(item.text ?? '')
+  if (match !== null && match[1] !== undefined) {
+    return displayName(match[1].trim()).replace(/\.[A-Za-z0-9]+$/, '')
+  }
+  return null
+}
+
+/**
+ * Pull short "Key: value" lines out of tool output and group them by key.
+ * Values found once per source, with identical source order across keys, are
+ * compacted into parallel lists so many files' facts fit a small budget.
+ */
+function extractFacts(items, limit) {
+  if (limit <= 0) return { groups: [], collapsed: false, sources: [] }
+  const groups = new Map()
+  for (const item of items) {
+    if (item.role !== 'tool') continue
+    const source = factSource(item)
+    const seenPerItem = new Set()
+    for (const raw of item.text.split(/\r?\n/)) {
+      const line = raw.trim()
+      if (line.length < 5 || line.length > 180) continue
+      const match = FACT_LINE_RE.exec(line)
+      if (match === null) continue
+      const key = match[1].trim().replace(/\s+/g, ' ')
+      const lowerKey = key.toLowerCase()
+      let group = groups.get(lowerKey)
+      if (seenPerItem.has(lowerKey)) {
+        // A key that repeats inside one tool result (e.g. a dated report with
+        // one "Date:" line per shift) is noisy rather than a fact.
+        group = groups.get(lowerKey)
+        if (group !== undefined) group.noisy = true
+        continue
+      }
+      const value = oneLine(match[2])
+      if (value.length === 0 || value.length > 120 || FACT_NOISE_RE.test(value)) continue
+      seenPerItem.add(lowerKey)
+      if (group === undefined) {
+        group = { key, entries: [], seen: new Set(), sources: [], noisy: false }
+        groups.set(lowerKey, group)
+      }
+      const entryKey = `${source ?? ''}\u0000${value.toLowerCase()}`
+      if (group.seen.has(entryKey)) continue
+      group.seen.add(entryKey)
+      group.entries.push({ value, source })
+      if (source !== null && !group.sources.includes(source)) group.sources.push(source)
+    }
+  }
+  const kept = []
+  for (const group of groups.values()) {
+    if (group.noisy) continue
+    const sourced = group.entries.filter((entry) => entry.source !== null)
+    const uniform = sourced.length === group.entries.length
+      && group.sources.length > 0
+      && group.entries.length === group.sources.length
+    if (group.entries.length > Math.max(2, group.sources.length * 2)) continue
+    if (group.entries.length === 0) continue
+    kept.push({ ...group, uniform, alignedKey: uniform ? group.sources.join('\u0000') : null })
+  }
+  kept.sort((left, right) => right.sources.length - left.sources.length)
+  const limited = kept.slice(0, limit)
+  // Uniform groups that share the strongest source order may drop per-value
+  // source tags; anything else keeps explicit tags.
+  let shared = null
+  for (const group of limited) {
+    if (!group.uniform) continue
+    const same = limited.filter((candidate) => candidate.uniform
+      && candidate.alignedKey === group.alignedKey)
+    if (shared === null || same.length > shared.count
+      || (same.length === shared.count && group.sources.length > shared.sources.length)) {
+      shared = { key: group.alignedKey, sources: group.sources, count: same.length }
+    }
+  }
+  for (const group of limited) {
+    group.collapsed = shared !== null && group.uniform && group.alignedKey === shared.key
+  }
+  return {
+    groups: limited,
+    collapsed: shared !== null,
+    sources: shared === null ? [] : shared.sources,
+  }
 }
 
 function collectErrors(items, limit) {
@@ -337,10 +453,16 @@ export function buildExtractiveSummary(messages, config) {
   if (shadowTokens < config.minShadowTokens) return null
 
   const items = []
+  let reinjected = 0
   for (const message of body) {
     if (message === null || typeof message !== 'object' || message.role === 'system') continue
     const item = itemFromMessage(message, callNames, config)
-    if (item !== null) items.push(item)
+    if (item === null) continue
+    if (item.role === 'context' && REINJECTED_CONTEXT.has(item.sourceKind)) {
+      reinjected += 1
+      continue
+    }
+    items.push(item)
   }
   if (items.length === 0) return null
 
@@ -358,43 +480,104 @@ export function buildExtractiveSummary(messages, config) {
   if (counts.tool > 0) countParts.push(`${counts.tool} tool`)
   if (counts.checkpoint > 0) countParts.push(`${counts.checkpoint} checkpoint`)
   const header = `[lean-context extractive checkpoint] Deterministic digest of ${items.length} entries `
-    + `(${countParts.join(', ')}) from ${body.length} messages; no model call. `
+    + `(${countParts.join(', ')}) from ${body.length} messages; no model call`
+    + `${reinjected > 0 ? `; ${reinjected} re-injected context omitted` : ''}. `
     + 'Originals remain in the session log (/lean-context expand).'
 
   const writer = makeWriter(target)
   if (!writer.push(header)) return null
 
-  // 1. User intent and injected context: first entry plus the most recent few.
-  const userItems = items.filter((item) => item.role === 'user' || item.role === 'context')
-  if (userItems.length > 0) {
-    const chosen = selectUserItems(userItems, config.recentUserMessages)
-    const note = chosen.length === userItems.length
+  // 1. Real user messages carry the task. Injected context is kept separately
+  // and clipped harder so it can never crowd out the instruction.
+  const userItems = items.filter((item) => item.role === 'user')
+  const chosenUsers = selectUserItems(userItems, config.recentUserMessages)
+  if (chosenUsers.length > 0) {
+    const note = chosenUsers.length === userItems.length
       ? `${userItems.length}`
-      : `${userItems.length}; first + latest ${chosen.length - 1}`
-    const cap = Math.floor(target * 0.25)
-    const section = makeSection(`User/context (${note}):`, cap)
-    const weights = weightsFor(chosen.length)
-    for (let index = 0; index < chosen.length; index += 1) {
-      const item = chosen[index]
-      const max = Math.max(16, Math.floor(cap * weights[index]) - 2)
+      : `${userItems.length}; first + latest ${chosenUsers.length - 1}`
+    const cap = Math.floor(target * 0.4)
+    const section = makeSection(`User intent (${note}):`, cap)
+    const weights = userWeightsFor(chosenUsers.length)
+    for (let index = 0; index < chosenUsers.length; index += 1) {
+      const item = chosenUsers[index]
+      const max = Math.max(24, Math.floor(cap * weights[index]) - 4)
       section.add(`- ${item.label}: `, item.text, max)
     }
     section.flush(writer)
   }
+  const contextItems = items.filter((item) => item.role === 'context')
+  if (contextItems.length > 0) {
+    const chosenContexts = contextItems.slice(-2)
+    const cap = Math.floor(target * 0.1)
+    const section = makeSection(`Context (${contextItems.length}; latest ${chosenContexts.length}):`, cap)
+    for (const item of chosenContexts) {
+      section.add(`- ${item.label}: `, item.text, Math.max(20, Math.floor(cap / chosenContexts.length) - 4))
+    }
+    section.flush(writer)
+  }
 
-  // 2. An earlier checkpoint, if the shadowed range already contained one.
+  // 2. An earlier checkpoint: keep it before fresh facts so repeated
+  // compactions never lose what was already remembered.
   const prior = items.filter((item) => item.role === 'checkpoint')
   if (prior.length > 0) {
-    const cap = Math.floor(target * 0.22)
+    const cap = Math.floor(target * 0.38)
     const section = makeSection('Earlier checkpoint:', cap)
-    for (const item of prior.slice().reverse()) {
+    for (const item of prior.slice(-2).reverse()) {
       if (!section.add('- ', item.text, Math.max(20, cap - 16))) break
     }
     section.flush(writer)
   }
 
-  // 3. File paths mentioned, newest occurrences first.
-  const paths = extractPaths(items, config.maxPaths)
+  // 3. Key: value facts extracted from tool output (metrics, config values,
+  // ids...). When every field covers the same sources in the same order, one
+  // source legend plus parallel value lists keeps many files' facts tiny.
+  const facts = extractFacts(items, config.maxFactKeys)
+  if (facts.groups.length > 0) {
+    const share = prior.length > 0 ? 0.34 : 0.68
+    const cap = Math.floor(target * share)
+    const title = facts.collapsed
+      ? `Key facts (${facts.groups.length} fields; shared-source fields follow source order):`
+      : `Key facts (${facts.groups.length} fields):`
+    const legendCost = facts.collapsed
+      ? Math.min(120, Math.floor(cap * 0.12)) + 2
+      : 0
+    const rows = facts.groups.map((group) => {
+      const values = group.collapsed
+        ? group.entries.map((entry) => entry.value).join(', ')
+        : group.entries.slice(0, 40)
+          .map((entry) => (entry.source === null ? entry.value : `${entry.value} [${entry.source}]`))
+          .join('; ')
+      const prefix = `- ${group.key}: `
+      return { prefix, values, full: estimateTokens(prefix + oneLine(values)) + 1 }
+    })
+    const linesBudget = Math.max(40, cap - estimateTokens(title) - 2 - legendCost)
+    const totalFull = rows.reduce((sum, row) => sum + row.full, 0)
+    const section = makeSection(title, cap)
+    if (facts.collapsed) {
+      section.add('Sources: ', facts.sources.join(', '), Math.min(120, Math.floor(cap * 0.12)))
+    }
+    for (const row of rows) {
+      const allowed = Math.max(24, Math.floor(linesBudget * row.full / Math.max(1, totalFull)) - 2)
+      section.add(row.prefix, row.values, allowed)
+    }
+    section.flush(writer)
+  }
+
+  // 4. Files already read, so a resumed model knows its progress.
+  const readFiles = extractReadFiles(items, config.maxPaths)
+  if (readFiles.total > 0) {
+    const cap = Math.floor(target * 0.08)
+    const suffix = readFiles.files.length < readFiles.total
+      ? `; showing ${readFiles.files.length}`
+      : ''
+    const section = makeSection(`Read files (${readFiles.total}${suffix}):`, cap)
+    section.add('', readFiles.files.join(', '), Math.max(20, cap - 8))
+    section.flush(writer)
+  }
+
+  // 5. Other file paths mentioned in tool output, newest first. When a read
+  // progress list already exists, repeating full read paths would waste budget.
+  const paths = readFiles.total > 0 ? [] : extractPaths(items, config.maxPaths)
   if (paths.length > 0) {
     const cap = Math.floor(target * 0.06)
     const section = makeSection(`Files (${paths.length}):`, cap)
@@ -402,7 +585,7 @@ export function buildExtractiveSummary(messages, config) {
     section.flush(writer)
   }
 
-  // 4. Recent tool errors.
+  // 6. Recent tool errors.
   const errors = collectErrors(items, config.maxErrors)
   if (errors.length > 0) {
     const cap = Math.floor(target * 0.1)
@@ -411,7 +594,7 @@ export function buildExtractiveSummary(messages, config) {
     section.flush(writer)
   }
 
-  // 5. Recent activity fills whatever budget is left.
+  // 7. Recent activity fills whatever budget is left.
   const activity = []
   for (let index = items.length - 1; index >= 0 && activity.length < config.recentItems; index -= 1) {
     const item = items[index]

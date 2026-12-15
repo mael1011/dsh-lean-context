@@ -11,7 +11,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   /** Share of the shadowed history (estimated tokens) the digest may use. */
   summaryRatio: 0.12,
   /** Hard upper bound for one digest, in estimated tokens. */
-  maxSummaryTokens: 1000,
+  maxSummaryTokens: 2000,
   /** Digests smaller than this are not useful; fall back to the native summarizer. */
   minSummaryTokens: 80,
   /** Below this much history, leave compaction to the native summarizer. */
@@ -23,7 +23,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   /** How many user/context entries the intent section shows. */
   recentUserMessages: 3,
   /** Maximum file paths listed. */
-  maxPaths: 10,
+  maxPaths: 40,
+  /** Maximum "Key: value" fact fields carried across a compaction. */
+  maxFactKeys: 24,
   /** Maximum error lines listed. */
   maxErrors: 3,
   /** Output budget for `/lean-context expand` (characters). */
@@ -44,7 +46,8 @@ const RULES = Object.freeze({
   itemChars: { min: 80, max: 4000, integer: true },
   recentItems: { min: 1, max: 40, integer: true },
   recentUserMessages: { min: 1, max: 10, integer: true },
-  maxPaths: { min: 0, max: 50, integer: true },
+  maxPaths: { min: 0, max: 100, integer: true },
+  maxFactKeys: { min: 0, max: 64, integer: true },
   maxErrors: { min: 0, max: 10, integer: true },
   expandMaxChars: { min: 1000, max: 500000, integer: true },
   searchMaxHits: { min: 1, max: 50, integer: true },

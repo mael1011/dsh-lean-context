@@ -9,7 +9,7 @@ test('resolveConfig returns the frozen defaults for empty input', () => {
     assert.deepEqual(config, DEFAULT_CONFIG)
     assert.equal(Object.isFrozen(config), true)
     assert.equal(config.summaryRatio, 0.12)
-    assert.equal(config.maxSummaryTokens, 1000)
+    assert.equal(config.maxSummaryTokens, 2000)
     assert.equal(config.includeReasoning, false)
   }
 })
